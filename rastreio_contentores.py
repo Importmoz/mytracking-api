@@ -111,6 +111,13 @@ class TrackingEvent(BaseModel):
     isActual: bool
 
 
+class NextLocation(BaseModel):
+    port_code: str = ""
+    port_name: str = ""
+    date: str = ""
+    raw: str = ""
+
+
 class PILTrackingItem(BaseModel):
     tracking_number: str
     found: bool
@@ -118,6 +125,7 @@ class PILTrackingItem(BaseModel):
     vessel: str | None = None
     voyage: str | None = None
     portOfDischarge: str | None = None
+    nextLocation: NextLocation | None = None
     containerNumber: str | None = None
     status: str | None = None
     events: list[TrackingEvent] | None = None
@@ -270,6 +278,7 @@ def _parse_pil_html(tracking_number: str, html: str) -> PILTrackingItem:
     summary_voyage = ""
     summary_dest_code = ""
     summary_eta_date: str | None = None
+    summary_next_raw = ""
     events: list[TrackingEvent] = []
 
     for table in parser.tables:
@@ -287,6 +296,7 @@ def _parse_pil_html(tracking_number: str, html: str) -> PILTrackingItem:
                     lines = cell["lines"]
                     if "next-location" in cls and lines:
                         # Ex.: ['MZMNC', '04-Dec-2026']
+                        summary_next_raw = " ".join(lines).strip()
                         for ln in lines:
                             if re.fullmatch(r"[A-Z]{5}", ln.upper()):
                                 summary_dest_code = ln.upper()
@@ -385,6 +395,20 @@ def _parse_pil_html(tracking_number: str, html: str) -> PILTrackingItem:
 
     status = _derive_status(events, port_of_discharge)
 
+    # Montar Next Location (da última linha da tabela de resumo da PIL)
+    next_location: NextLocation | None = None
+    if summary_dest_code or summary_eta_date or summary_next_raw:
+        code_to_port_name = {v: k for k, v in port_name_to_code.items()}
+        next_port_name = code_to_port_name.get(summary_dest_code, "")
+        if not next_port_name and port_of_discharge and summary_dest_code:
+            next_port_name = port_of_discharge.upper()
+        next_location = NextLocation(
+            port_code=summary_dest_code,
+            port_name=next_port_name,
+            date=summary_eta_date or "",
+            raw=summary_next_raw,
+        )
+
     return PILTrackingItem(
         tracking_number=tracking_number,
         found=True,
@@ -392,6 +416,7 @@ def _parse_pil_html(tracking_number: str, html: str) -> PILTrackingItem:
         vessel=vessel or None,
         voyage=voyage or None,
         portOfDischarge=port_of_discharge or None,
+        nextLocation=next_location,
         containerNumber=container_number,
         status=status,
         events=events,
